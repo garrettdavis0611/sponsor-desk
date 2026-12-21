@@ -2,7 +2,7 @@
 // and download a build-ready package for the board operator. Runs entirely in the browser.
 import { probe, posterFrame } from "./probe.js";
 import { check, status as statusOf, autoPlan, place, playSeconds, guessSponsor, guessVariant, extOf, UNFIXABLE } from "./qc.js";
-import { decodeSpec, encodeSpec, validateSpec, boardsFor, readyName } from "./spec.js";
+import { decodeSpec, encodeSpec, validateSpec, boardsFor, readyName, encodeGame, decodeGame } from "./spec.js";
 import { fixStill, fixVideo } from "./fix.js";
 import { changeSheet, changeCsv, zip, packageName, shortDate, prettyDate, CHANGE_WORDS } from "./pack.js";
 import { syncOrder, move, timeline, clock, orderText, boardPlaylist } from "./order.js";
@@ -46,7 +46,7 @@ function workFor(id) {
 
 function freshWork() {
   return { sportIx: 0, date: "", opponent: "", files: [], sponsors: new Map(), selected: null, downloaded: false,
-    view: "files", order: [], gameId: null, savedKeys: new Set(), savedAt: null };
+    view: "files", order: [], gameId: null, savedKeys: new Set(), savedAt: null, sharedId: null };
 }
 
 function sponsorMeta(name) {
@@ -56,6 +56,8 @@ function sponsorMeta(name) {
 }
 
 // ---------------------------------------------------------------- spec loading
+let sharedGame = null;
+let shareError = "";
 function loadSpec() {
   const params = new URLSearchParams(location.hash.slice(1));
   const fromLink = params.get("s");
@@ -75,7 +77,11 @@ function loadSpec() {
     $("open-boards").hidden = true;
     return false;
   }
-  const want = params.get("v") || localStorage.getItem("sd_venue");
+  sharedGame = null;
+  if (params.get("g")) {
+    try { sharedGame = decodeGame(params.get("g")); } catch (e) { shareError = `This link's game didn't open: ${e.message}. Ask for a fresh link.`; }
+  }
+  const want = (sharedGame && sharedGame.venue) || params.get("v") || localStorage.getItem("sd_venue");
   venueId = spec.venues.some((v) => v.id === want) ? want : spec.venues[0].id;
   return true;
 }
@@ -1026,7 +1032,7 @@ async function saveNow(vid) {
       result: f.result ? { ops: f.result.ops, boardId: f.result.boardId, w: f.result.w, h: f.result.h, fixes: f.result.fixes, seconds: f.result.seconds } : null };
   });
   const rec = { id, venueId: vid, sportIx: w.sportIx, sport: venue().sports[w.sportIx]?.name || "", date: w.date, opponent: w.opponent,
-    sponsors: [...w.sponsors].map(([name, m]) => ({ name, ...m })), order: w.order, files, savedAt: Date.now(),
+    sponsors: [...w.sponsors].map(([name, m]) => ({ name, ...m })), order: w.order, files, savedAt: Date.now(), sharedId: w.sharedId || null,
     loop: timeline(w.order, w.sponsors).total };
   try {
     await saveGame(rec, blobs, [...w.savedKeys].filter((k) => !keys.has(k)));
@@ -1080,7 +1086,7 @@ async function openGame(id) {
   const rec = await loadGame(id);
   if (!rec) return toast("That game isn't saved here any more", true);
   const w = freshWork();
-  Object.assign(w, { sportIx: rec.sportIx, date: rec.date, opponent: rec.opponent, gameId: rec.id, savedAt: rec.savedAt, view: "files" });
+  Object.assign(w, { sportIx: rec.sportIx, date: rec.date, opponent: rec.opponent, gameId: rec.id, savedAt: rec.savedAt, view: "files", sharedId: rec.sharedId || null });
   for (const s of rec.sponsors) { const { name, ...m } = s; w.sponsors.set(name, m); }
   w.order = rec.order;
   const keys = new Set();
@@ -1132,6 +1138,48 @@ async function renderGames() {
         if (g.id === cur) { W().gameId = null; W().savedKeys = new Set(); }
         refreshGameCount(); render();
       } }, "Delete"))))));
+}
+
+// ---------------------------------------------------------------- share a game by link
+function shareLink() {
+  const w = W();
+  const g = encodeGame({
+    venue: venueId, sportIx: w.sportIx, date: w.date, opponent: w.opponent,
+    sponsors: [...w.sponsors].map(([name, m]) => ({ name, ...m })),
+    order: w.order.map((x) => x.sponsor),
+  });
+  return `${location.origin}${location.pathname}#s=${encodeSpec(spec)}&v=${encodeURIComponent(venueId)}&g=${g}`;
+}
+
+async function shareGame() {
+  const w = W();
+  if (!w.sponsors.size) return toast("Add sponsors or set up the loop first, then share it", true);
+  const link = shareLink();
+  const what = `${sport().name}${w.opponent ? " vs " + w.opponent : ""}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast(`Link to ${what} copied. Paste it in an email. It carries the loop setup, not the files.`);
+  } catch {
+    prompt(`Copy this link to share ${what}:`, link);
+  }
+}
+
+// Open a game that arrived in a link. Opening the same link again reopens the same game.
+async function importShared(g) {
+  const v = spec.venues.find((x) => x.id === g.venue);
+  if (!v) return toast("That shared game is for a venue this link doesn't have", true);
+  try {
+    const existing = (await listGames(venueId)).find((r) => r.sharedId && r.sharedId === g.id);
+    if (existing) { await openGame(existing.id); W().view = "order"; render(); return; }
+  } catch { /* storage blocked: still show the game */ }
+  await flushSave();
+  const w = freshWork();
+  Object.assign(w, { sportIx: Math.min(g.sportIx, v.sports.length - 1), date: g.date, opponent: g.opponent, sharedId: g.id, view: "order" });
+  for (const s of g.sponsors) { const { name, ...m } = s; w.sponsors.set(name, m); }
+  w.order = syncOrder(g.order.map((sponsor) => ({ sponsor })), w.sponsors);
+  work[venueId] = w;
+  render();
+  toast(`${v.sports[w.sportIx]?.name || "Game"} vs ${g.opponent || "?"} loaded from the link. Drop in the files on the Files tab.`);
 }
 
 // ---------------------------------------------------------------- boards editor
@@ -1209,6 +1257,7 @@ function wire() {
   $("folder-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
   $("drop").onkeydown = (e) => { if (e.target === $("drop") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); $("file-input").click(); } };
   $("clear-all").onclick = deleteAllFiles;
+  $("share-game").onclick = shareGame;
   document.addEventListener("keydown", (e) => {
     if ((e.key !== "Delete" && e.key !== "Backspace") || e.target.closest("input, textarea, select, [contenteditable]")) return;
     if (W().view !== "files" || document.querySelector("dialog[open]")) return;
@@ -1260,6 +1309,8 @@ if (loadSpec()) {
   writeHash();
   render();
   refreshGameCount();
-  resumeLatest();
+  if (sharedGame) importShared(sharedGame).then(refreshGameCount);
+  else resumeLatest();
+  if (shareError) toast(shareError, true);
   if (!localStorage.getItem("sd_seen_help")) { localStorage.setItem("sd_seen_help", "1"); $("help").showModal(); }
 }

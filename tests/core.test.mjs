@@ -203,3 +203,18 @@ test("creative tag after the size is kept", async () => {
   assert.equal(guessVariant("Coke_Basketball_Middle Court LED_1920x192_NEW 1.mp4"), "NEW 1");
   assert.equal(guessVariant("AVO_Football_East Ribbon LED_3400x112.mp4"), "");
 });
+
+test("a shared game survives the link and is cleaned on the way in", async () => {
+  const { encodeGame, decodeGame } = await import("../js/spec.js");
+  const game = { venue: "v1", sportIx: 0, date: "2027-01-10", opponent: "Test U",
+    sponsors: [{ name: "Acme Health", change: "update", seconds: 30, plays: 2, tag: "", note: "new spot" }, { name: "Zed", change: "none", seconds: 15, plays: 1 }],
+    order: ["Zed", "Acme Health", "Acme Health"] };
+  const a = encodeGame(game);
+  const g = decodeGame(a);
+  assert.equal(g.opponent, "Test U");
+  assert.deepEqual(g.order, ["Zed", "Acme Health", "Acme Health"]);
+  assert.equal(g.sponsors[0].plays, 2);
+  assert.equal(decodeGame(encodeGame(game)).id, g.id);
+  assert.notEqual(decodeGame(encodeGame({ ...game, opponent: "Other" })).id, g.id);
+  assert.throws(() => decodeGame("not-a-game"), /damaged/);
+});

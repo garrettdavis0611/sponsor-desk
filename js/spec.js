@@ -90,3 +90,52 @@ export function readyName(sponsor, tag, board, ext, variant = "") {
   if (variant && variant.trim()) parts.push(clean(variant));
   return parts.join("_") + "." + ext;
 }
+
+// ---------------------------------------------------------------- shared games
+// A game's loop setup (no files) travels in the link as #g=..., the same way the venue spec does.
+const CHANGES = new Set(["add", "update", "remove", "none"]);
+const cleanName = (s) => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+
+// Small stable fingerprint, so opening the same shared link twice doesn't make two games.
+function fingerprint(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36);
+}
+
+export function encodeGame(game) {
+  const body = { v: 1, venue: game.venue, si: game.sportIx, d: game.date || "", o: game.opponent || "",
+    sp: game.sponsors.map((s) => [s.name, s.change, s.seconds ?? null, s.plays, s.tag || "", s.note || ""]),
+    ord: game.order.map((name) => game.sponsors.findIndex((s) => s.name === name)).filter((i) => i >= 0) };
+  body.id = fingerprint(JSON.stringify(body));
+  return b64url(deflateSync(strToU8(JSON.stringify(body)), { level: 9 }));
+}
+
+export function decodeGame(text) {
+  let g;
+  try { g = JSON.parse(strFromU8(inflateSync(unb64url(text)))); } catch { throw new Error("the game in this link is damaged"); }
+  if (!g || g.v !== 1 || !Array.isArray(g.sp) || !Array.isArray(g.ord)) throw new Error("the game in this link is damaged");
+  const sponsors = [];
+  for (const row of g.sp.slice(0, 80)) {
+    if (!Array.isArray(row)) continue;
+    const name = cleanName(row[0]);
+    if (!name || sponsors.some((s) => s.name === name)) continue;
+    sponsors.push({
+      name,
+      change: CHANGES.has(row[1]) ? row[1] : "none",
+      seconds: int(row[2], 1, 600) ? row[2] : null,
+      plays: int(row[3], 1, 20) ? row[3] : 1,
+      tag: typeof row[4] === "string" ? row[4].slice(0, 24) : "",
+      note: typeof row[5] === "string" ? row[5].slice(0, 200) : "",
+    });
+  }
+  const order = g.ord.slice(0, 400).filter((i) => int(i, 0, g.sp.length - 1)).map((i) => cleanName(g.sp[i][0])).filter((n) => sponsors.some((s) => s.name === n));
+  return {
+    id: typeof g.id === "string" ? g.id.slice(0, 20) : "",
+    venue: typeof g.venue === "string" ? g.venue.slice(0, 40) : "",
+    sportIx: int(g.si, 0, 30) ? g.si : 0,
+    date: /^\d{4}-\d{2}-\d{2}$/.test(g.d) ? g.d : "",
+    opponent: typeof g.o === "string" ? g.o.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) : "",
+    sponsors, order,
+  };
+}
