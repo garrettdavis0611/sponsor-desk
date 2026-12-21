@@ -248,3 +248,46 @@ label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
 .mx.dense .chip-s { display: none; }
 .mx.dense .chip { grid-template-columns: auto minmax(0, 1fr); padding: 5px 6px; }
 .mx.dense .mx-col b { font-size: 11px; }
+
+/* ---------- view tabs ---------- */
+.views { display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.views button[data-view] { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 8px 14px;
+  color: var(--muted); font: 600 15px var(--display); letter-spacing: .05em; text-transform: uppercase; display: flex; gap: 8px; align-items: center; }
+.views button[data-view]:hover { color: var(--ink); }
+.views button[data-view].on { color: var(--ink); border-bottom-color: var(--accent); }
+.views .count { font: 500 11px var(--mono); background: var(--raise); color: var(--ink); padding: 1px 6px; border-radius: 9px; }
+.views .count:empty { display: none; }
+.views .saved { margin-right: 10px; font-size: 12px; }
+
+/* ---------- loop order ---------- */
+.order-view, .games-view { display: grid; gap: 14px; }
+.ord-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.ord-head h2 { font-size: 24px; }
+.ord-warn { color: var(--warn); font-size: 13px; }
+.ord-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.ord { border-collapse: collapse; width: 100%; font-size: 14px; }
+.ord th { text-align: left; font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  padding: 10px 10px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ord td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.ord tbody tr { cursor: grab; }
+.ord tbody tr:hover { background: var(--panel2); }
+.ord tr.repeat .who b { color: var(--muted); font-weight: 500; }
+.ord tr.dragging { opacity: .4; }
+.ord tr.over td { box-shadow: inset 0 2px 0 var(--accent); }
+.ord .grip { color: var(--faint); width: 22px; letter-spacing: -2px; user-select: none; }
+.ord .mv { white-space: nowrap; width: 70px; text-align: right; }
+.ord .pre { margin-right: 2px; }
+.ord input { padding: 4px 7px !important; font-size: 13px; }
+.ord tfoot td { border-bottom: 0; padding: 12px 10px; }
+.badge { font: 600 11px var(--mono); letter-spacing: .05em; padding: 2px 7px; border-radius: 3px; border: 1px solid var(--line); }
+.badge.add { color: var(--ok); border-color: rgba(62,207,142,.45); }
+.badge.update { color: var(--accent); border-color: rgba(245,166,35,.45); }
+
+/* ---------- saved games ---------- */
+.game-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.gcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: grid; gap: 6px; align-content: start; }
+.gcard.current { border-color: var(--accent); }
+.gcard h3 { font-size: 20px; }
+.gdate { color: var(--accent); font-size: 12px; }
+.gcard .btn-row { margin-top: 6px; }
+.empty { color: var(--muted); padding: 30px 0; }

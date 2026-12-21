@@ -4,7 +4,10 @@ import { probe, posterFrame } from "./probe.js";
 import { check, status as statusOf, autoPlan, place, playSeconds, guessSponsor, guessVariant, extOf, UNFIXABLE } from "./qc.js";
 import { decodeSpec, encodeSpec, validateSpec, boardsFor, readyName } from "./spec.js";
 import { fixStill, fixVideo } from "./fix.js";
-import { changeSheet, changeCsv, zip, packageName, shortDate } from "./pack.js";
+import { changeSheet, changeCsv, zip, packageName, shortDate, prettyDate, CHANGE_WORDS } from "./pack.js";
+import { syncOrder, move, timeline, clock, orderText } from "./order.js";
+import { saveGame, loadGame, listGames, deleteGame } from "./games.js";
+import { loopPdf } from "./pdf.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,8 +40,13 @@ const sport = () => venue().sports[W().sportIx] || venue().sports[0];
 const boards = () => boardsFor(venue(), sport().tag);
 
 function workFor(id) {
-  if (!work[id]) work[id] = { sportIx: 0, date: "", opponent: "", files: [], sponsors: new Map(), selected: null, downloaded: false };
+  if (!work[id]) work[id] = freshWork();
   return work[id];
+}
+
+function freshWork() {
+  return { sportIx: 0, date: "", opponent: "", files: [], sponsors: new Map(), selected: null, downloaded: false,
+    view: "files", order: [], gameId: null, savedKeys: new Set(), savedAt: null };
 }
 
 function sponsorMeta(name) {
@@ -270,16 +278,25 @@ function render() {
   $("venue-page").hidden = false;
   renderBoardsStrip();
   renderGame();
-  renderSponsors();
-  renderInspector();
+  const w = W();
+  w.order = syncOrder(w.order, w.sponsors);
+  for (const b of $("views").querySelectorAll("button[data-view]")) b.classList.toggle("on", b.dataset.view === w.view);
+  $("order-count").textContent = w.order.length || "";
+  $("v-files").hidden = w.view !== "files";
+  $("v-order").hidden = w.view !== "order";
+  $("v-games").hidden = w.view !== "games";
+  if (w.view === "files") { renderSponsors(); renderInspector(); }
+  if (w.view === "order") renderOrder();
+  if (w.view === "games") renderGames();
   renderBar();
+  scheduleSave();
 }
 
 function renderVenueTabs() {
   const nav = $("venues");
   nav.replaceChildren(...spec.venues.map((v) => h("button", {
     type: "button", class: v.id === venueId ? "on" : "", "aria-current": v.id === venueId ? "page" : null,
-    onclick: () => { venueId = v.id; workFor(v.id); writeHash(); render(); },
+    onclick: () => { venueId = v.id; workFor(v.id); writeHash(); $("saved-note").textContent = ""; render(); refreshGameCount(); resumeLatest(); },
   }, v.name, workFor(v.id).files.length ? h("span", { class: "count" }, workFor(v.id).files.length) : null)));
 }
 
@@ -357,10 +374,10 @@ function renderSponsors() {
             onchange: (e) => { meta.plays = clampInt(e.target.value, 1, 20) || 1; render(); } })),
         removing ? null : h("label", { class: "inl" }, "Version",
           h("input", { type: "text", value: meta.tag, maxlength: 24, placeholder: "optional", class: "tagin",
-            title: "Added to the file names, e.g. Bandanna or Holiday. Left blank, a tag in the delivered filename is kept.", onchange: (e) => { meta.tag = e.target.value; } })),
+            title: "Added to the file names, e.g. Bandanna or Holiday. Left blank, a tag in the delivered filename is kept.", onchange: (e) => { meta.tag = e.target.value; scheduleSave(); } })),
         h("label", { class: "inl grow" }, "Note",
           h("input", { type: "text", value: meta.note, maxlength: 200, placeholder: removing ? "e.g. contract ended" : "anything the operator should know",
-            onchange: (e) => { meta.note = e.target.value; } })),
+            onchange: (e) => { meta.note = e.target.value; scheduleSave(); } })),
         files.length ? null : h("button", { class: "btn quiet small", type: "button", title: "Remove this row",
           onclick: () => { W().sponsors.delete(name); render(); } }, "✕")),
       removing ? h("div", { class: "sp-remove" }, `${name} comes out of the ${sport().name} loop on every board.`) : h("div", { class: "mx-row", style: cols }, cells),
@@ -385,6 +402,7 @@ function renameSponsor(from, to) {
   } else w.sponsors.set(to, meta);
   w.sponsors.delete(from);
   for (const f of w.files) if (f.sponsor === from) f.sponsor = to;
+  w.order = w.order.map((x) => (x.sponsor === from ? { sponsor: to } : x));
   render();
 }
 
@@ -745,8 +763,9 @@ async function downloadPackage() {
       return { sponsor: name, change: meta.change, seconds: meta.seconds, plays: meta.plays, note: meta.note.trim(), files: out };
     });
     if (!rows.length) return toast("Add at least one sponsor first", true);
-    const sheet = changeSheet(g, rows);
+    const sheet = changeSheet(g, rows) + (w.order.length ? "\r\n\r\n" + orderText(w.order, w.sponsors) : "");
     entries.unshift({ path: `${root}/CHANGES.txt`, data: sheet }, { path: `${root}/CHANGES.csv`, data: changeCsv(g, rows) });
+    if (w.order.length) entries.splice(2, 0, { path: `${root}/LOOP ORDER.pdf`, data: await loopPdf(g, w.order, w.sponsors, boardsBy) });
     const blob = await zip(entries, (p) => { btn.textContent = `Packing ${Math.round(p * 100)}%`; });
     const a = h("a", { href: URL.createObjectURL(blob), download: `${root}.zip` });
     document.body.append(a); a.click(); a.remove();
@@ -765,6 +784,236 @@ async function downloadPackage() {
     btn.textContent = "Download package";
     renderBar();
   }
+}
+
+
+// ---------------------------------------------------------------- loop order
+function boardsBy(name) {
+  const names = [...new Set(W().files.filter((f) => f.sponsor === name && f.board && f.status !== "new_art").map((f) => f.board.name))];
+  return names.join(", ");
+}
+
+let dragFrom = null;
+function renderOrder() {
+  const w = W();
+  const root = $("v-order");
+  const { rows, total, missing } = timeline(w.order, w.sponsors);
+  const g = game();
+  const head = h("div", { class: "ord-head" },
+    h("div", {},
+      h("h2", {}, "Loop order"),
+      h("p", { class: "hint" }, rows.length
+        ? `${rows.length} spot${rows.length === 1 ? "" : "s"} · loop runs ${clock(total)} · every board plays this order together`
+        : "Every sponsor in the loop shows up here. Drop files on the Files tab, or add sponsors that stay in the loop without new art.")),
+    h("div", { class: "btn-row" },
+      h("button", { class: "btn", type: "button", onclick: addLoopSponsor }, "Add a sponsor already in the loop"),
+      h("button", { class: "btn primary", type: "button", disabled: !rows.length, onclick: downloadOrderPdf }, "Download PDF")));
+  const warn = missing.length ? h("p", { class: "ord-warn" }, `No length set for ${[...new Set(missing)].join(", ")}. Type the seconds in so the times add up.`) : null;
+  if (!rows.length) { root.replaceChildren(head); return; }
+  const table = h("table", { class: "ord" },
+    h("thead", {}, h("tr", {}, h("th", { class: "grip" }), h("th", {}, "#"), h("th", {}, "Starts"), h("th", {}, "Sponsor"),
+      h("th", {}, "Length"), h("th", {}, "Plays per loop"), h("th", {}, "Change"), h("th", {}, "New files for"), h("th", { class: "mv" }))),
+    h("tbody", {}, rows.map((r, i) => {
+      const m = w.sponsors.get(r.sponsor);
+      return h("tr", {
+        draggable: "true", class: r.play > 1 ? "repeat" : "",
+        ondragstart: (e) => { dragFrom = i; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); e.currentTarget.classList.add("dragging"); },
+        ondragend: (e) => { e.currentTarget.classList.remove("dragging"); dragFrom = null; },
+        ondragover: (e) => { if (dragFrom != null) { e.preventDefault(); e.currentTarget.classList.add("over"); } },
+        ondragleave: (e) => e.currentTarget.classList.remove("over"),
+        ondrop: (e) => { if (dragFrom == null) return; e.preventDefault(); e.stopPropagation(); w.order = move(w.order, dragFrom, i); dragFrom = null; render(); },
+      },
+        h("td", { class: "grip", title: "Drag to reorder", "aria-hidden": "true" }, "⋮⋮"),
+        h("td", { class: "mono" }, r.pos),
+        h("td", { class: "mono" }, clock(r.start)),
+        h("td", { class: "who" }, h("b", {}, r.sponsor), r.plays > 1 ? h("span", { class: "hint" }, ` ${r.play} of ${r.plays}`) : null),
+        h("td", {}, h("span", { class: "pre mono" }, ":"), h("input", { type: "number", min: 1, max: 600, value: m.seconds ?? "", class: "n2", "aria-label": `Seconds for ${r.sponsor}`,
+          onchange: (e) => { m.seconds = clampInt(e.target.value, 1, 600); render(); } })),
+        h("td", {}, h("input", { type: "number", min: 1, max: 20, value: m.plays, class: "n1", "aria-label": `Plays per loop for ${r.sponsor}`,
+          onchange: (e) => { m.plays = clampInt(e.target.value, 1, 20) || 1; render(); } })),
+        h("td", {}, r.play === 1 && r.change !== "none" ? h("span", { class: `badge ${r.change}` }, CHANGE_WORDS[r.change]) : h("span", { class: "hint" }, r.play === 1 ? "no change" : "")),
+        h("td", { class: "hint" }, boardsBy(r.sponsor) || (r.play === 1 ? "none (already on the boards)" : "")),
+        h("td", { class: "mv" },
+          h("button", { class: "btn quiet small", type: "button", "aria-label": "Move up", disabled: i === 0, onclick: () => { w.order = move(w.order, i, i - 1); render(); } }, "↑"),
+          h("button", { class: "btn quiet small", type: "button", "aria-label": "Move down", disabled: i === rows.length - 1, onclick: () => { w.order = move(w.order, i, i + 1); render(); } }, "↓")));
+    })),
+    h("tfoot", {}, h("tr", {}, h("td"), h("td"), h("td", { class: "mono" }, clock(total)), h("td", { colspan: 6 }, h("b", {}, "End of loop"), h("span", { class: "hint" }, ` · ${g.sport}${g.opponent ? " vs " + g.opponent : ""}`)))));
+  root.replaceChildren(head, warn || "", h("div", { class: "ord-wrap" }, table));
+}
+
+function addLoopSponsor() {
+  const name = (prompt("Which sponsor stays in the loop? (no new files needed)") || "").replace(/[\\/:*?"<>|]+/g, " ").trim();
+  if (!name) return;
+  const isNew = !W().sponsors.has(name);
+  const m = sponsorMeta(name);
+  if (isNew) { m.change = "none"; m.seconds = 30; }
+  render();
+}
+
+async function downloadOrderPdf() {
+  const g = game();
+  try {
+    const blob = await loopPdf(g, W().order, W().sponsors, boardsBy);
+    const name = `${packageName(g).replace(/ - LED changes$/, "")} - Loop order.pdf`;
+    const a = h("a", { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(`Downloaded ${name}`);
+  } catch (e) {
+    toast(`Couldn't make the PDF: ${e.message}`, true);
+  }
+}
+
+// ---------------------------------------------------------------- saved games
+let saveTimer = null;
+let saving = false;
+const hasContent = (w) => w && (w.files.length || w.sponsors.size || w.opponent || w.date);
+
+function scheduleSave() {
+  const w = W();
+  if (!hasContent(w)) return;
+  clearTimeout(saveTimer);
+  const vid = venueId;
+  saveTimer = setTimeout(() => { saveTimer = null; saveNow(vid); }, 1200);
+}
+
+async function flushSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; await saveNow(venueId); }
+  while (saving) await new Promise((r) => setTimeout(r, 100));
+}
+
+async function saveNow(vid) {
+  const w = work[vid];
+  if (!hasContent(w)) return;
+  if (saving) { setTimeout(() => saveNow(vid), 500); return; }
+  saving = true;
+  if (!w.gameId) w.gameId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const id = w.gameId;
+  const blobs = [];
+  const keys = new Set();
+  const files = w.files.filter((f) => f.facts).map((f) => {
+    f.key = f.key || `f${f.id}x${Date.now().toString(36)}`;
+    const origKey = `${id}/${f.key}/orig`;
+    keys.add(origKey);
+    if (!w.savedKeys.has(origKey)) blobs.push({ key: origKey, blob: f.file });
+    let fixedKey = null;
+    if (f.result) {
+      f.result.key = f.result.key || `${id}/${f.key}/fixed-${Date.now().toString(36)}`;
+      fixedKey = f.result.key;
+      keys.add(fixedKey);
+      if (!w.savedKeys.has(fixedKey)) blobs.push({ key: fixedKey, blob: f.result.blob });
+    }
+    return { key: f.key, name: f.name, type: f.file.type, sponsor: f.sponsor, assigned: f.assigned, autoAssigned: !!f.autoAssigned,
+      variant: f.variant, origKey, fixedKey,
+      result: f.result ? { ops: f.result.ops, boardId: f.result.boardId, w: f.result.w, h: f.result.h, fixes: f.result.fixes, seconds: f.result.seconds } : null };
+  });
+  const rec = { id, venueId: vid, sportIx: w.sportIx, sport: venue().sports[w.sportIx]?.name || "", date: w.date, opponent: w.opponent,
+    sponsors: [...w.sponsors].map(([name, m]) => ({ name, ...m })), order: w.order, files, savedAt: Date.now(),
+    loop: timeline(w.order, w.sponsors).total };
+  try {
+    await saveGame(rec, blobs, [...w.savedKeys].filter((k) => !keys.has(k)));
+    w.savedKeys = keys;
+    w.savedAt = rec.savedAt;
+    if (vid === venueId) $("saved-note").textContent = `Saved ${new Date(rec.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  } catch (e) {
+    toast(`Couldn't save this game: ${e.message}`, true);
+  } finally {
+    saving = false;
+  }
+  refreshGameCount();
+}
+
+// Reopen the venue's most recently saved game when nothing is open yet.
+async function resumeLatest() {
+  if (hasContent(W())) return;
+  try {
+    const list = await listGames(venueId);
+    if (!list.length || hasContent(W())) return;
+    const latest = list.reduce((a, b) => (b.savedAt > a.savedAt ? b : a));
+    await openGame(latest.id);
+  } catch { /* storage blocked: start blank */ }
+}
+
+async function refreshGameCount() {
+  try { const n = (await listGames(venueId)).length; $("games-count").textContent = n || ""; } catch { /* storage blocked */ }
+}
+
+async function newGame(from = null) {
+  await flushSave();
+  const w = freshWork();
+  if (from) {
+    w.sportIx = from.sportIx;
+    for (const s of from.sponsors) {
+      if (s.change === "remove") continue;
+      w.sponsors.set(s.name, { change: "none", seconds: s.seconds, plays: s.plays, tag: s.tag || "", note: "" });
+    }
+    w.order = syncOrder(from.order, w.sponsors);
+    w.view = "order";
+  }
+  work[venueId] = w;
+  $("saved-note").textContent = "";
+  render();
+  toast(from ? `New game started with ${w.order.length} spots from ${from.opponent || "that game"}. Set the date and opponent.` : "New game started");
+  if (from) $("g-date").focus();
+}
+
+async function openGame(id) {
+  await flushSave();
+  const rec = await loadGame(id);
+  if (!rec) return toast("That game isn't saved here any more", true);
+  const w = freshWork();
+  Object.assign(w, { sportIx: rec.sportIx, date: rec.date, opponent: rec.opponent, gameId: rec.id, savedAt: rec.savedAt, view: "files" });
+  for (const s of rec.sponsors) { const { name, ...m } = s; w.sponsors.set(name, m); }
+  w.order = rec.order;
+  const keys = new Set();
+  for (const f of rec.files) {
+    if (!f.blob) continue;
+    keys.add(f.origKey);
+    const file = new File([f.blob], f.name, { type: f.type || f.blob.type });
+    const it = { id: nextId++, key: f.key, file, name: f.name, variant: f.variant, kind: null, facts: null, sponsor: f.sponsor,
+      assigned: f.assigned, autoAssigned: f.autoAssigned, board: null, findings: [], status: "checking", result: null, busy: null, poster: null };
+    if (f.result && f.fixedBlob) { it.result = { ...f.result, blob: f.fixedBlob, key: f.fixedKey, poster: null }; keys.add(f.fixedKey); }
+    w.files.push(it);
+  }
+  w.savedKeys = keys;
+  w.selected = w.files[0]?.id || null;
+  work[venueId] = w;
+  render();
+  for (const it of w.files) { it.facts = await probe(it.file); it.kind = it.facts.kind; recheck(it); }
+  $("saved-note").textContent = `Saved ${new Date(rec.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  render();
+  toast(`Opened ${rec.sport} vs ${rec.opponent || "?"}`);
+}
+
+let gamesToken = 0;
+async function renderGames() {
+  const token = ++gamesToken;
+  const root = $("v-games");
+  let list = [];
+  try { list = await listGames(venueId); } catch (e) {
+    root.replaceChildren(h("p", { class: "hint err" }, `Saved games aren't available in this browser: ${e.message}`));
+    return;
+  }
+  if (token !== gamesToken) return;
+  const head = h("div", { class: "ord-head" }, h("div", {}, h("h2", {}, `Saved games at ${venue().name}`),
+    h("p", { class: "hint" }, "Games save on their own as you work, files and fixes included, in this browser on this computer.")),
+    null);
+  if (!list.length) { root.replaceChildren(head, h("p", { class: "empty" }, "No saved games yet.")); return; }
+  const cur = W().gameId;
+  root.replaceChildren(head, h("div", { class: "game-list" }, list.map((g) => h("article", { class: `gcard${g.id === cur ? " current" : ""}` },
+    h("div", { class: "gdate mono" }, g.date ? prettyDate(g.date) : "No date"),
+    h("h3", {}, `${g.sport || "Game"} vs ${g.opponent || "?"}`),
+    h("p", { class: "hint" }, `${g.files.length} file${g.files.length === 1 ? "" : "s"} · ${g.order.length} spots · loop ${clock(g.loop || 0)}`),
+    h("p", { class: "hint" }, g.id === cur ? "Open now" : `Saved ${new Date(g.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`),
+    h("div", { class: "btn-row" },
+      h("button", { class: "btn primary small", type: "button", disabled: g.id === cur, onclick: () => openGame(g.id) }, "Open"),
+      h("button", { class: "btn small", type: "button", title: "Same sponsors, lengths and order. No files, nothing marked as changed.", onclick: () => newGame(g) }, "Start next game from this"),
+      h("button", { class: "btn quiet small danger", type: "button", onclick: async () => {
+        if (!confirm(`Delete ${g.sport} vs ${g.opponent || "?"} and its files from this computer? This can't be undone.`)) return;
+        await deleteGame(g.id);
+        if (g.id === cur) { W().gameId = null; W().savedKeys = new Set(); }
+        refreshGameCount(); render();
+      } }, "Delete"))))));
 }
 
 // ---------------------------------------------------------------- boards editor
@@ -850,19 +1099,22 @@ function wire() {
     render();
   };
   let depth = 0;
-  window.addEventListener("dragenter", (e) => { if (!spec) return; e.preventDefault(); depth++; $("veil").hidden = false; });
+  window.addEventListener("dragenter", (e) => { if (!spec || !e.dataTransfer?.types?.includes("Files")) return; e.preventDefault(); depth++; $("veil").hidden = false; });
   window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; $("veil").hidden = true; } });
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", async (e) => {
     e.preventDefault(); depth = 0; $("veil").hidden = true;
-    if (!spec) return;
+    if (!spec || !e.dataTransfer?.types?.includes("Files")) return;
+    W().view = "files";
     addFiles(await filesFromDrop(e.dataTransfer));
   });
   $("g-sport").onchange = (e) => { W().sportIx = Number(e.target.value); for (const f of W().files) recheck(f); render(); };
-  $("g-date").onchange = (e) => { W().date = e.target.value; W().downloaded = false; renderBar(); };
-  $("g-opp").oninput = (e) => { W().opponent = e.target.value; W().downloaded = false; };
+  $("g-date").onchange = (e) => { W().date = e.target.value; W().downloaded = false; render(); };
+  $("g-opp").oninput = (e) => { W().opponent = e.target.value; W().downloaded = false; scheduleSave(); };
   $("g-sender").onchange = (e) => localStorage.setItem("sd_sender", e.target.value.trim());
   $("fix-all").onclick = fixAll;
+  for (const b of $("views").querySelectorAll("button[data-view]")) b.onclick = () => { W().view = b.dataset.view; render(); };
+  $("new-game").onclick = () => newGame();
   $("download").onclick = downloadPackage;
   $("open-help").onclick = () => $("help").showModal();
   $("open-boards").onclick = openBoards;
@@ -872,7 +1124,7 @@ function wire() {
   $("bd-copy").onclick = () => saveBoards(true);
   window.addEventListener("resize", () => renderSoon());
   window.addEventListener("beforeunload", (e) => {
-    if (Object.values(work).some((w) => w.files.length && !w.downloaded)) { e.preventDefault(); e.returnValue = ""; }
+    if (saving || saveTimer) { e.preventDefault(); e.returnValue = ""; }
   });
 }
 
@@ -881,5 +1133,7 @@ if (loadSpec()) {
   workFor(venueId);
   writeHash();
   render();
+  refreshGameCount();
+  resumeLatest();
   if (!localStorage.getItem("sd_seen_help")) { localStorage.setItem("sd_seen_help", "1"); $("help").showModal(); }
 }

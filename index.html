@@ -40,7 +40,19 @@
       <label class="f"><span>Your name</span><input type="text" id="g-sender" maxlength="40" autocomplete="name" placeholder="So the operator knows who sent it"></label>
     </form>
 
-    <div class="work">
+    <nav class="views" id="views" aria-label="Game views">
+      <button type="button" data-view="files" class="on">Files</button>
+      <button type="button" data-view="order">Loop order <span class="count" id="order-count"></span></button>
+      <button type="button" data-view="games">Saved games <span class="count" id="games-count"></span></button>
+      <span class="grow"></span>
+      <span class="saved hint" id="saved-note"></span>
+      <button class="btn small" type="button" id="new-game">New game</button>
+    </nav>
+
+    <section class="order-view" id="v-order" hidden></section>
+    <section class="games-view" id="v-games" hidden></section>
+
+    <div class="work" id="v-files">
       <div class="left">
         <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add sponsor files">
           <div class="drop-art" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -81,9 +93,10 @@
     <li><b>Drop every file for the game.</b> Each file is measured and matched to a board by its pixel size, not its filename, so a file labelled the wrong board still lands on the right one.</li>
     <li><b>Say what's changing</b> for each sponsor: added, new art, or taken out of the loop, plus how many seconds it runs and how many times per loop.</li>
     <li><b>Fix what's flagged.</b> Auto-fix makes the safe choice: it fits the art to the board without cutting anything off, trims videos to whole seconds and converts the format. Fix it myself lets you fill and trim, or stretch, instead.</li>
-    <li><b>Download the package</b> and send it to the operator (email, Box, Drive). It holds build-ready files named and sorted by board, the originals untouched, anything that needs new art, and a change sheet.</li>
+    <li><b>Set the loop order</b> on the Loop order tab: drag spots into the order you want them played. Start times and the total loop length add up as you go, and Download PDF gives you the list to share.</li>
+    <li><b>Download the package</b> and send it to the operator (email, Box, Drive). It holds build-ready files named and sorted by board, the originals untouched, anything that needs new art, the loop order PDF and a change sheet.</li>
   </ol>
-  <p class="hint">Files never leave this computer until you send the package. Everything is checked and fixed right here in the browser.</p>
+  <p class="hint">Files never leave this computer until you send the package. Everything is checked and fixed right here in the browser. Games save on their own: open any of them later from Saved games, or use "Start next game from this" to reuse a game's sponsors, lengths and order.</p>
   <form method="dialog"><button class="btn primary">Got it</button></form>
 </dialog>
 
