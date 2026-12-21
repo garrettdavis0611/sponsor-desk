@@ -510,7 +510,8 @@ function actionBlock(it, plan, bs) {
     const b = it.board;
     return h("div", { class: "act ok" }, h("h4", {}, "Ready as delivered"),
       h("p", {}, "It goes in the package as ", h("span", { class: "mono" }, readyName(it.sponsor, sport().tag, b, normExt(it.name), sponsorMeta(it.sponsor).tag || it.variant))),
-      sponsorRemoving ? h("p", { class: "hint" }, "This sponsor is set to Remove, so the file is left out.") : null);
+      sponsorRemoving ? h("p", { class: "hint" }, "This sponsor is set to Remove, so the file is left out.")
+        : h("div", { class: "btn-row" }, h("button", { class: "btn", type: "button", onclick: () => { const f = readyFile(it); if (f) saveBlob(f.blob, f.name); } }, "Download this file")));
   }
   if (it.status === "fixed") {
     const b = bs.find((x) => x.id === it.result.boardId);
@@ -519,6 +520,7 @@ function actionBlock(it, plan, bs) {
       h("p", {}, "Goes in the package as ", h("span", { class: "mono" }, readyName(it.sponsor, sport().tag, b, it.kind === "video" ? "mp4" : "png", sponsorMeta(it.sponsor).tag || it.variant))),
       h("div", { class: "btn-row" },
         h("button", { class: "btn", type: "button", onclick: () => openManual(it) }, "Change the fix"),
+        sponsorRemoving ? null : h("button", { class: "btn primary", type: "button", onclick: () => { const f = readyFile(it); if (f) saveBlob(f.blob, f.name); } }, "Download this file"),
         h("button", { class: "btn quiet", type: "button", onclick: () => undoFix(it) }, "Undo fix"),
         h("button", { class: "btn quiet", type: "button", onclick: () => openBlob(it.result.blob) }, "Open full size")));
   }
@@ -715,26 +717,75 @@ function uniquePath(used, path) {
   }
 }
 
-async function downloadPackage() {
+// Everything a download needs settled first: game details, board picks, fixes.
+async function readyToPack() {
   const w = W();
   const g = game();
   if (!g.date || !g.opponent) {
     toast("Add the game date and opponent first", true);
     (g.date ? $("g-opp") : $("g-date")).focus();
-    return;
+    return false;
   }
   const c = counts();
-  if (c.checking) return toast("Still checking files, one moment", true);
+  if (c.checking) { toast("Still checking files, one moment", true); return false; }
   if (c.ask) {
     const it = w.files.find((f) => f.status === "ask");
-    w.selected = it.id; render();
-    return toast("Pick a board for the highlighted file first", true);
+    w.selected = it.id; w.view = "files"; render();
+    toast("Pick a board for the highlighted file first", true);
+    return false;
   }
   if (c.fix) {
     toast("Fixing what's left first…");
     await fixAll();
-    if (counts().fix) return toast("Some files still need a fix. Open them to see why.", true);
+    if (counts().fix) { toast("Some files still need a fix. Open them to see why.", true); return false; }
   }
+  return true;
+}
+
+// The finished copy of one file: right size, right name, its board folder.
+function readyFile(it) {
+  if (it.status !== "ready" && it.status !== "fixed") return null;
+  const meta = sponsorMeta(it.sponsor);
+  if (meta.change === "remove") return null;
+  const b = boards().find((x) => x.id === (it.result?.boardId || it.board?.id));
+  if (!b) return null;
+  const ext = it.result ? (it.kind === "video" ? "mp4" : "png") : normExt(it.name);
+  return { board: b, name: readyName(it.sponsor, sport().tag, b, ext, meta.tag || it.variant), blob: it.result ? it.result.blob : it.file };
+}
+
+function saveBlob(blob, name) {
+  const a = h("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+}
+
+async function downloadReadyFiles() {
+  if (!(await readyToPack())) return;
+  const g = game();
+  const files = W().files.map(readyFile).filter(Boolean);
+  if (!files.length) return toast("No finished files yet. Drop sponsor files on the Files tab.", true);
+  const btn = $("download-ready");
+  btn.disabled = true;
+  try {
+    const root = `${packageName(g).replace(/ - LED changes$/, "")} - LED files`;
+    const used = new Set();
+    const entries = files.map((f) => ({ path: uniquePath(used, `${root}/${f.board.folderName}/${f.name}`), data: f.blob }));
+    const blob = await zip(entries, (p) => { btn.textContent = `Zipping ${Math.round(p * 100)}%`; });
+    saveBlob(blob, `${root}.zip`);
+    const skipped = W().files.filter((f) => f.status === "new_art").length;
+    toast(`Downloaded ${files.length} file${files.length === 1 ? "" : "s"}, sorted by board${skipped ? `. ${skipped} that need${skipped === 1 ? "s" : ""} new art left out` : ""}`);
+  } catch (e) {
+    toast(`Couldn't zip the files: ${e.message}`, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download files only";
+  }
+}
+
+async function downloadPackage() {
+  const w = W();
+  const g = game();
+  if (!(await readyToPack())) return;
   const btn = $("download");
   btn.disabled = true;
   btn.textContent = "Packing…";
@@ -1116,6 +1167,7 @@ function wire() {
   for (const b of $("views").querySelectorAll("button[data-view]")) b.onclick = () => { W().view = b.dataset.view; render(); };
   $("new-game").onclick = () => newGame();
   $("download").onclick = downloadPackage;
+  $("download-ready").onclick = downloadReadyFiles;
   $("open-help").onclick = () => $("help").showModal();
   $("open-boards").onclick = openBoards;
   $("bd-add").onclick = () => { draft.push({ id: "", name: "", w: 0, h: 0, accepts: "any", fps: 0, file: "", folder: "", sports: [], alias: {}, hints: [] }); renderBoardsTable(); };
