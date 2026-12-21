@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Sponsor Desk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23121417'/%3E%3Cg fill='%23f5a623'%3E%3Crect x='2' y='6' width='2' height='4'/%3E%3Crect x='5' y='6' width='2' height='4'/%3E%3Crect x='8' y='6' width='2' height='4'/%3E%3Crect x='11' y='6' width='2' height='4'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><i></i>Sponsor Desk</div>
+  <div class="school" id="school"></div>
+  <nav class="venues" id="venues" aria-label="Venues"></nav>
+  <div class="top-actions">
+    <button class="btn quiet small" id="open-help" type="button">How it works</button>
+    <button class="btn quiet small" id="open-boards" type="button">Edit boards</button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="nolink" id="nolink" hidden>
+    <div class="nolink-card">
+      <h1>Open your venue link</h1>
+      <p>Sponsor Desk opens from the link your board operator sent you. That link carries your venue's board sizes, so nothing about your venue is stored on this site.</p>
+      <p class="hint" id="nolink-error"></p>
+    </div>
+  </section>
+
+  <section class="venue-page" id="venue-page" hidden>
+    <div class="boards-strip" id="boards-strip" aria-label="Boards at this venue"></div>
+
+    <form class="game" id="game" autocomplete="on" onsubmit="return false">
+      <label class="f"><span>Sport</span><select id="g-sport"></select></label>
+      <label class="f"><span>Game date</span><input type="date" id="g-date"></label>
+      <label class="f grow"><span>Opponent</span><input type="text" id="g-opp" maxlength="60" placeholder="e.g. Syracuse"></label>
+      <label class="f"><span>Your name</span><input type="text" id="g-sender" maxlength="40" autocomplete="name" placeholder="So the operator knows who sent it"></label>
+    </form>
+
+    <div class="work">
+      <div class="left">
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add sponsor files">
+          <div class="drop-art" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="drop-text">
+            <b>Drop sponsor files here</b>
+            <span>Any names, any order, a whole folder at once. PNG, JPG, MP4 or MOV.</span>
+          </div>
+          <div class="drop-btns">
+            <button class="btn primary" type="button" id="pick-files">Add files</button>
+            <button class="btn" type="button" id="pick-folder">Add a folder</button>
+            <button class="btn quiet" type="button" id="add-remove">Remove a sponsor (no files)</button>
+          </div>
+          <input type="file" id="file-input" multiple accept=".png,.jpg,.jpeg,.mp4,.mov,.m4v,image/png,image/jpeg,video/mp4,video/quicktime" hidden>
+          <input type="file" id="folder-input" webkitdirectory multiple hidden>
+        </div>
+        <div class="sponsors" id="sponsors"></div>
+      </div>
+      <aside class="inspector" id="inspector" aria-live="polite"></aside>
+    </div>
+  </section>
+</main>
+
+<footer class="bar" id="bar" hidden>
+  <div class="tally" id="tally"></div>
+  <div class="bar-actions">
+    <button class="btn" type="button" id="fix-all">Fix everything that can be fixed</button>
+    <button class="btn primary big" type="button" id="download">Download package</button>
+    <a class="btn go big" id="email" href="#" hidden>Email the operator</a>
+  </div>
+</footer>
+
+<div class="veil" id="veil" hidden><div>Drop to add these files</div></div>
+
+<dialog id="help" class="dlg">
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li><b>Pick the game.</b> Sport, date and opponent go on the change sheet and the package name.</li>
+    <li><b>Drop every file for the game.</b> Each file is measured and matched to a board by its pixel size, not its filename, so a file labelled the wrong board still lands on the right one.</li>
+    <li><b>Say what's changing</b> for each sponsor: added, new art, or taken out of the loop, plus how many seconds it runs and how many times per loop.</li>
+    <li><b>Fix what's flagged.</b> Auto-fix makes the safe choice: it fits the art to the board without cutting anything off, trims videos to whole seconds and converts the format. Fix it myself lets you fill and trim, or stretch, instead.</li>
+    <li><b>Download the package</b> and send it to the operator (email, Box, Drive). It holds build-ready files named and sorted by board, the originals untouched, anything that needs new art, and a change sheet.</li>
+  </ol>
+  <p class="hint">Files never leave this computer until you send the package. Everything is checked and fixed right here in the browser.</p>
+  <form method="dialog"><button class="btn primary">Got it</button></form>
+</dialog>
+
+<dialog id="boards-dlg" class="dlg wide">
+  <h2>Boards at <span id="bd-venue"></span></h2>
+  <p class="hint">Changes here apply to this computer only. Copy the new link and send it to everyone who uses this venue.</p>
+  <div class="bd-table-wrap"><table class="bd-table" id="bd-table"></table></div>
+  <div class="bd-actions">
+    <button class="btn" type="button" id="bd-add">Add a board</button>
+    <span class="grow"></span>
+    <button class="btn" type="button" id="bd-copy">Copy new link</button>
+    <button class="btn quiet" type="button" id="bd-cancel">Cancel</button>
+    <button class="btn primary" type="button" id="bd-save">Save</button>
+  </div>
+  <p class="hint err" id="bd-error"></p>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
