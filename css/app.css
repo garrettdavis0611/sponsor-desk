@@ -291,3 +291,8 @@ label.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
 .gdate { color: var(--accent); font-size: 12px; }
 .gcard .btn-row { margin-top: 6px; }
 .empty { color: var(--muted); padding: 30px 0; }
+.btn.danger-solid { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); background: transparent; }
+.btn.danger-solid:hover { background: var(--bad); color: #fff; border-color: var(--bad); }
+.sp-head .del { margin-left: auto; }
+.ord .mv .danger { margin-left: 4px; }
+.ord .mv { width: 104px; }

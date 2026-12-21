@@ -345,6 +345,7 @@ function renderSponsors() {
   const bs = boards();
   const root = $("sponsors");
   $("drop").classList.toggle("compact", w.files.length > 0 || w.sponsors.size > 0);
+  $("clear-all").hidden = !w.files.length && !w.sponsors.size;
   if (!w.sponsors.size) { root.replaceChildren(); return; }
   const cols = `grid-template-columns: repeat(${bs.length + 1}, minmax(${bs.length > 5 ? 62 : 86}px, 1fr))`;
   const head = h("div", { class: "mx-head", style: cols },
@@ -378,8 +379,8 @@ function renderSponsors() {
         h("label", { class: "inl grow" }, "Note",
           h("input", { type: "text", value: meta.note, maxlength: 200, placeholder: removing ? "e.g. contract ended" : "anything the operator should know",
             onchange: (e) => { meta.note = e.target.value; scheduleSave(); } })),
-        files.length ? null : h("button", { class: "btn quiet small", type: "button", title: "Remove this row",
-          onclick: () => { W().sponsors.delete(name); render(); } }, "✕")),
+        h("button", { class: "btn quiet small danger del", type: "button", title: files.length ? `Delete ${name} and its files` : `Delete ${name}`,
+          "aria-label": `Delete ${name}`, onclick: () => deleteSponsor(name) }, "Delete")),
       removing ? h("div", { class: "sp-remove" }, `${name} comes out of the ${sport().name} loop on every board.`) : h("div", { class: "mx-row", style: cols }, cells),
       issues.length ? h("ul", { class: "sp-issues" }, issues.map((i) => h("li", { class: i.level }, i.text))) : null);
   });
@@ -458,7 +459,7 @@ function renderInspector() {
     h("label", { class: "f" }, h("span", {}, "Sponsor"),
       h("input", { list: "sponsor-list", value: it.sponsor, maxlength: 60, onchange: (e) => moveToSponsor(it, e.target.value) }),
       h("datalist", { id: "sponsor-list" }, [...W().sponsors.keys()].map((n) => h("option", { value: n })))),
-    h("button", { class: "btn quiet small danger", type: "button", onclick: () => removeFile(it) }, "Take this file out")));
+    h("button", { class: "btn small danger-solid", type: "button", onclick: () => removeFile(it), title: "Delete key works too" }, "Delete this file")));
 
   root.replaceChildren(...blocks);
   drawPreviews(it, shownBoard, plan);
@@ -477,10 +478,50 @@ function moveToSponsor(it, name) {
 
 function removeFile(it) {
   const w = W();
+  const at = w.files.indexOf(it);
   w.files = w.files.filter((f) => f !== it);
-  if (!w.files.some((f) => f.sponsor === it.sponsor) && w.sponsors.get(it.sponsor)?.change !== "remove") w.sponsors.delete(it.sponsor);
-  w.selected = w.files[0]?.id || null;
+  // The sponsor stays (and keeps its loop spots) so the order isn't lost; it just has no new file now.
+  const next = w.files[Math.min(at, w.files.length - 1)];
+  w.selected = next?.id || null;
+  w.downloaded = false;
   render();
+  toast(`Deleted ${it.name}`);
+}
+
+function deleteSponsor(name) {
+  const w = W();
+  const n = w.files.filter((f) => f.sponsor === name).length;
+  if (n && !confirm(`Delete ${name} and its ${n} file${n === 1 ? "" : "s"}? It also comes out of the loop order.`)) return;
+  w.files = w.files.filter((f) => f.sponsor !== name);
+  w.sponsors.delete(name);
+  if (!w.files.some((f) => f.id === w.selected)) w.selected = w.files[0]?.id || null;
+  w.downloaded = false;
+  render();
+  toast(`Deleted ${name}`);
+}
+
+function deleteAllFiles() {
+  const w = W();
+  if (!w.files.length && !w.sponsors.size) return;
+  if (!confirm(`Delete all ${w.files.length} files and ${w.sponsors.size} sponsors from this game? The loop order is cleared too.`)) return;
+  w.files = []; w.sponsors = new Map(); w.order = []; w.selected = null; w.downloaded = false;
+  render();
+  toast("Cleared this game's files");
+}
+
+// Take one spot out of the loop. The last spot of a sponsor takes the sponsor out.
+function deleteSpot(i) {
+  const w = W();
+  const name = w.order[i]?.sponsor;
+  const m = w.sponsors.get(name);
+  if (!m) return;
+  if (m.plays > 1) {
+    w.order = w.order.filter((_, k) => k !== i);
+    m.plays -= 1;
+    render();
+    return toast(`${name} now plays ${m.plays}x per loop`);
+  }
+  deleteSponsor(name);
 }
 
 function actionBlock(it, plan, bs) {
@@ -910,7 +951,9 @@ function renderOrder() {
         h("td", { class: "hint" }, boardsBy(r.sponsor) || (r.play === 1 ? "none (already on the boards)" : "")),
         h("td", { class: "mv" },
           h("button", { class: "btn quiet small", type: "button", "aria-label": "Move up", disabled: i === 0, onclick: () => { w.order = move(w.order, i, i - 1); render(); } }, "↑"),
-          h("button", { class: "btn quiet small", type: "button", "aria-label": "Move down", disabled: i === rows.length - 1, onclick: () => { w.order = move(w.order, i, i + 1); render(); } }, "↓")));
+          h("button", { class: "btn quiet small", type: "button", "aria-label": "Move down", disabled: i === rows.length - 1, onclick: () => { w.order = move(w.order, i, i + 1); render(); } }, "↓"),
+          h("button", { class: "btn quiet small danger", type: "button", "aria-label": `Delete spot ${r.pos} (${r.sponsor})`,
+            title: r.plays > 1 ? "Delete this spot" : `Take ${r.sponsor} out of the loop`, onclick: () => deleteSpot(i) }, "✕")));
     })),
     h("tfoot", {}, h("tr", {}, h("td"), h("td"), h("td", { class: "mono" }, clock(total)), h("td", { colspan: 6 }, h("b", {}, "End of loop"), h("span", { class: "hint" }, ` · ${g.sport}${g.opponent ? " vs " + g.opponent : ""}`)))));
   root.replaceChildren(head, warn || "", h("div", { class: "ord-wrap" }, table));
@@ -1165,6 +1208,13 @@ function wire() {
   $("file-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
   $("folder-input").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
   $("drop").onkeydown = (e) => { if (e.target === $("drop") && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); $("file-input").click(); } };
+  $("clear-all").onclick = deleteAllFiles;
+  document.addEventListener("keydown", (e) => {
+    if ((e.key !== "Delete" && e.key !== "Backspace") || e.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (W().view !== "files" || document.querySelector("dialog[open]")) return;
+    const it = W().files.find((f) => f.id === W().selected);
+    if (it && !it.busy) { e.preventDefault(); removeFile(it); }
+  });
   $("add-remove").onclick = (e) => {
     e.stopPropagation();
     const name = prompt("Which sponsor comes out of the loop?");
