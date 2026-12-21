@@ -27,3 +27,12 @@ test("missing lengths are flagged", () => {
   const s = sp([["A", null, 1]]);
   assert.deepEqual(timeline(syncOrder([], s), s).missing, ["A"]);
 });
+
+test("board playlist lists every spot with its file", async () => {
+  const { boardPlaylist } = await import("../js/order.js");
+  const s = sp([["A", 30, 2], ["B", 15, 1]]);
+  const txt = boardPlaylist(syncOrder([], s), s, "EAST", (n) => (n === "A" ? "A_Football_East_4616x112.mp4" : null));
+  assert.match(txt, /EAST PLAYLIST  \(3 spots, loop runs 1:15\)/);
+  assert.equal(txt.split("A_Football_East_4616x112.mp4").length - 1, 2);
+  assert.match(txt, /no new file/);
+});

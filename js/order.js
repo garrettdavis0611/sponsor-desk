@@ -48,3 +48,17 @@ export function orderText(order, sponsors) {
   const lines = rows.map((r) => `${String(r.pos).padStart(3)}  ${clock(r.start).padStart(6)}  :${String(r.seconds).padStart(2, "0")}  ${r.sponsor}${r.plays > 1 ? `  (${r.play} of ${r.plays})` : ""}`);
   return [`LOOP ORDER (${rows.length} spots, loop runs ${clock(total)})`, "  #   start  len  sponsor", ...lines].join("\r\n");
 }
+
+// One board's run sheet for building its playlist on the board software:
+// every spot in loop order, with the exact file to drop in.
+export function boardPlaylist(order, sponsors, boardName, fileFor) {
+  const { rows, total } = timeline(order, sponsors);
+  const lines = rows.map((r) => {
+    const len = r.seconds ? `:${String(r.seconds).padStart(2, "0")}` : " ?? ";
+    const file = fileFor(r.sponsor) || "(no new file - use what is already loaded)";
+    return `${String(r.pos).padStart(3)}  ${clock(r.start).padStart(6)}  ${len}  ${r.sponsor}${r.plays > 1 ? ` (${r.play} of ${r.plays})` : ""}\r\n                    ${file}`;
+  });
+  return [`${boardName} PLAYLIST  (${rows.length} spots, loop runs ${clock(total)})`,
+    "Same order and lengths on every board so they stay in lockstep. Stills: set the duration to the length shown.",
+    "", "  #   start  len  sponsor / file", ...lines].join("\r\n") + "\r\n";
+}

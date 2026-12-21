@@ -5,7 +5,7 @@ import { check, status as statusOf, autoPlan, place, playSeconds, guessSponsor, 
 import { decodeSpec, encodeSpec, validateSpec, boardsFor, readyName } from "./spec.js";
 import { fixStill, fixVideo } from "./fix.js";
 import { changeSheet, changeCsv, zip, packageName, shortDate, prettyDate, CHANGE_WORDS } from "./pack.js";
-import { syncOrder, move, timeline, clock, orderText } from "./order.js";
+import { syncOrder, move, timeline, clock, orderText, boardPlaylist } from "./order.js";
 import { saveGame, loadGame, listGames, deleteGame } from "./games.js";
 import { loopPdf } from "./pdf.js";
 
@@ -759,6 +759,18 @@ function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 120000);
 }
 
+// A PLAYLIST.txt in each board folder: the loop in order, with that board's file names.
+function playlistEntries(dir, placed) {
+  const w = W();
+  if (!w.order.length) return [];
+  return boards().map((b) => {
+    const mine = placed.filter((p) => p.board.id === b.id);
+    if (!mine.length) return null;
+    const fileFor = (sponsor) => mine.find((p) => p.sponsor === sponsor)?.out || null;
+    return { path: `${dir}/${b.folderName}/PLAYLIST.txt`, data: boardPlaylist(w.order, w.sponsors, b.folderName, fileFor) };
+  }).filter(Boolean);
+}
+
 async function downloadReadyFiles() {
   if (!(await readyToPack())) return;
   const g = game();
@@ -769,7 +781,16 @@ async function downloadReadyFiles() {
   try {
     const root = `${packageName(g).replace(/ - LED changes$/, "")} - LED files`;
     const used = new Set();
-    const entries = files.map((f) => ({ path: uniquePath(used, `${root}/${f.board.folderName}/${f.name}`), data: f.blob }));
+    const placed = [];
+    const entries = W().files.map((it) => {
+      const f = readyFile(it);
+      if (!f) return null;
+      const path = uniquePath(used, `${root}/${f.board.folderName}/${f.name}`);
+      placed.push({ board: f.board, sponsor: it.sponsor, out: path.split("/").pop() });
+      return { path, data: f.blob };
+    }).filter(Boolean);
+    entries.push(...playlistEntries(root, placed));
+    if (W().order.length) entries.unshift({ path: `${root}/LOOP ORDER.pdf`, data: await loopPdf(g, W().order, W().sponsors, boardsBy) });
     const blob = await zip(entries, (p) => { btn.textContent = `Zipping ${Math.round(p * 100)}%`; });
     saveBlob(blob, `${root}.zip`);
     const skipped = W().files.filter((f) => f.status === "new_art").length;
@@ -793,6 +814,7 @@ async function downloadPackage() {
     const root = packageName(g);
     const entries = [];
     const used = new Set();
+    const placed = [];
     const rows = sponsorRows().map(({ name, meta, files }) => {
       const out = [];
       if (meta.change !== "remove") {
@@ -808,12 +830,14 @@ async function downloadPackage() {
           const ext = f.result ? (f.kind === "video" ? "mp4" : "png") : normExt(f.name);
           const path = uniquePath(used, `${root}/01_BUILD READY/${b.folderName}/${readyName(name, g.tag, b, ext, meta.tag || f.variant)}`);
           entries.push({ path, data: f.result ? f.result.blob : f.file });
+          placed.push({ board: b, sponsor: name, out: path.split("/").pop() });
           out.push({ board: b.name, out: path.split("/").pop(), source: f.name, fixes: f.result ? f.result.fixes.join(", ") : "", status: "ready" });
         }
       }
       return { sponsor: name, change: meta.change, seconds: meta.seconds, plays: meta.plays, note: meta.note.trim(), files: out };
     });
     if (!rows.length) return toast("Add at least one sponsor first", true);
+    entries.push(...playlistEntries(`${root}/01_BUILD READY`, placed));
     const sheet = changeSheet(g, rows) + (w.order.length ? "\r\n\r\n" + orderText(w.order, w.sponsors) : "");
     entries.unshift({ path: `${root}/CHANGES.txt`, data: sheet }, { path: `${root}/CHANGES.csv`, data: changeCsv(g, rows) });
     if (w.order.length) entries.splice(2, 0, { path: `${root}/LOOP ORDER.pdf`, data: await loopPdf(g, w.order, w.sponsors, boardsBy) });
